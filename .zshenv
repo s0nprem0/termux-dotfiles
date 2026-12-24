@@ -1,0 +1,5 @@
+export ZDOTDIR="${HOME}/.config/zsh"
+
+# zsh has already chosen ~/.zshenv at this point; load the real environment
+# (XDG vars, PATH, is_termux) from the ZDOTDIR copy.
+[[ -f "${ZDOTDIR}/.zshenv" ]] && source "${ZDOTDIR}/.zshenv"

@@ -1,0 +1,8 @@
+# Termux host overrides — copied to host.gitconfig by install.sh.
+#
+# Git credential cache uses a Unix socket under XDG_RUNTIME_DIR, so HTTPS
+# credentials stay in memory for an hour instead of being written to disk.
+# SSH keys in ~/.ssh are the preferred way to authenticate.
+
+[credential]
+	helper = cache --timeout=3600
