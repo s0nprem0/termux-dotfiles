@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Remove only symlinks managed by install.sh. Repo files stay untouched.
+# Remove only symlinks managed by install.sh and the Nerd Font it installed.
+# Repo files stay untouched.
 set -euo pipefail
 
 DOTFILES="${DOTFILES:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
@@ -21,8 +22,9 @@ Options:
   --restore-backups  Move *.bak backups back after unlinking
   -h, --help         Show this help
 
-Only symlinks pointing into this repo are removed. Repo files, packages,
-and cloned zsh plugins are left alone.
+Only symlinks pointing into this repo and a Nerd Font installed by
+install.sh are removed. Repo files, packages, and cloned zsh plugins
+are left alone.
 EOF
       exit 0
       ;;
@@ -83,6 +85,51 @@ done
 
 unlink_if_ours "$HOME/.zshenv"
 restore_backup "$HOME/.zshenv"
+
+unlink_if_ours "$HOME/.termux/colors.properties"
+restore_backup "$HOME/.termux/colors.properties"
+unlink_if_ours "$HOME/.termux/termux.properties"
+restore_backup "$HOME/.termux/termux.properties"
+
+remove_installed_font() {
+  local font="$HOME/.termux/font.ttf"
+  local marker="$HOME/.termux/.dotfiles-font.sha256"
+
+  [[ -f "$marker" ]] || return 0
+
+  if [[ ! -f "$font" ]]; then
+    if $DRY_RUN; then
+      echo "Would remove stale marker: $marker"
+    else
+      rm -f "$marker"
+      ok "removed stale font marker"
+    fi
+    return
+  fi
+
+  local expected actual
+  expected="$(cat "$marker")"
+  actual="$(sha256sum "$font" | cut -d' ' -f1)"
+  if [[ "$actual" != "$expected" ]]; then
+    warn "leaving ~/.termux/font.ttf (not the font installed by dotfiles)"
+    return
+  fi
+
+  if $DRY_RUN; then
+    echo "Would remove: $font (installed Nerd Font)"
+    echo "Would remove: $marker"
+  else
+    rm -f "$font" "$marker"
+    ok "removed installed Nerd Font from ~/.termux/font.ttf"
+  fi
+}
+
+remove_installed_font
+restore_backup "$HOME/.termux/font.ttf"
+
+if ! $DRY_RUN; then
+  rmdir "$HOME/.termux" 2>/dev/null || true
+fi
 
 echo
 if $DRY_RUN; then
