@@ -43,14 +43,18 @@ return {
           },
         },
       })
+      -- lua-language-server comes from Termux's package repo, not Mason, so
+      -- mason-lspconfig's automatic_enable does not start it.
+      vim.lsp.enable("lua_ls")
 
-      -- QML
-      vim.lsp.config("qmlls", {
-        cmd = { "qmlls" },
-        filetypes = { "qml", "qmljs" },
-      })
-
-      vim.lsp.enable("qmlls")
+      -- QML (only if qmlls is installed on this host)
+      if vim.fn.executable("qmlls") == 1 then
+        vim.lsp.config("qmlls", {
+          cmd = { "qmlls" },
+          filetypes = { "qml", "qmljs" },
+        })
+        vim.lsp.enable("qmlls")
+      end
     end,
   },
 }

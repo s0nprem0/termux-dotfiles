@@ -313,10 +313,46 @@ install_nerd_font() {
   ok "installed GohuFont 11 Nerd Font Mono -> ~/.termux/font.ttf"
 }
 
+link_termux_boot_script() {
+  local name="start-sshd"
+  local src="$DOTFILES/.config/termux/boot/$name"
+  local boot_dir="$TERMUX_RUNTIME_DIR/boot"
+  local dst="$boot_dir/$name"
+
+  if [[ ! -f "$src" ]]; then
+    warn "missing $src; skipping ~/.termux/boot/$name"
+    return
+  fi
+
+  if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+    ok "~/.termux/boot/$name already linked"
+    return
+  fi
+
+  if $DRY_RUN; then
+    echo "Would link: $dst -> $src"
+    return
+  fi
+
+  mkdir -p "$boot_dir"
+
+  if [[ -e "$dst" && ! -L "$dst" ]]; then
+    rotate_backup "$dst"
+    warn "backed up existing ~/.termux/boot/$name to $name.bak"
+  fi
+
+  ln -sfn "$src" "$dst"
+  ok "linked ~/.termux/boot/$name"
+}
+
 install_termux_styling() {
   link_termux_file colors.properties
   link_termux_file termux.properties
   install_nerd_font
+}
+
+install_termux_ssh_boot() {
+  link_termux_boot_script
 }
 
 reload_termux_settings() {
@@ -420,6 +456,9 @@ deploy_git_host
 info "Deploying Termux terminal styling ..."
 install_termux_styling
 
+info "Deploying Termux SSH boot script ..."
+install_termux_ssh_boot
+
 info "Installing zsh plugins ..."
 install_zsh_plugins
 
@@ -440,7 +479,11 @@ Next steps:
      (F-Droid or GitHub) so clipboard/open helpers work.
      No Termux:Styling app is needed: install.sh manages the Nerd Font,
      colors, and termux.properties directly in ~/.termux.
-  3. Run `nvim` once to bootstrap LazyVim (needs network the first time).
-  4. Project files belong in ~/ (e.g. ~/projects), not /sdcard.
+  3. To connect to the tablet from Arch: install the Termux:Boot app
+     (same source as Termux), launch it once, then run: sshd
+     (listens on port 8022). The installed boot script starts sshd with
+     termux-wake-lock after reboot. See README for key setup.
+  4. Run `nvim` once to bootstrap LazyVim (needs network the first time).
+  5. Project files belong in ~/ (e.g. ~/projects), not /sdcard.
 EOF
 fi

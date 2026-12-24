@@ -13,10 +13,10 @@ tmux, git, or Neovim.
 ├── .zshenv                 # sets ZDOTDIR=~/.config/zsh
 └── .config/
     ├── zsh/                # shell config (zsh)
-    ├── tmux/               # tmux config
+    ├── tmux/               # tmux config + yank.sh clipboard helper
     ├── git/                # shared git config + hosts/termux.gitconfig
     ├── nvim/               # LazyVim-based Neovim config
-    └── termux/             # colors.properties + termux.properties (~/.termux)
+    └── termux/             # colors.properties, termux.properties, boot/start-sshd
 ```
 
 ## Terminal styling without Termux:Styling
@@ -34,6 +34,11 @@ it would overwrite `~/.termux/font.ttf`):
 - **App settings** — symlinks `~/.termux/termux.properties` to
   `.config/termux/termux.properties` (no bell, margins, bar cursor, and a
   two-row extra-keys bar with ESC/CTRL/ALT, arrows, and popup punctuation).
+- **Clipboard** — `termux-api` is installed, but the separate Termux:API
+  add-on app is still required for clipboard. `pbcopy`/`pbpaste`, Neovim's
+  clipboard provider, and tmux yanks probe/guard against the app being absent:
+  tmux always copies to the tmux buffer and only adds the Android clipboard
+  when it responds; zsh prints a clear hint instead of failing silently.
 - **Reload** — runs `termux-reload-settings` at the end of install. To apply
   manual edits later, run `termux-reload-settings` yourself (or restart
   Termux).
@@ -78,9 +83,9 @@ These are the only differences from the Arch dotfiles:
 | Area | Arch/WSL | Termux |
 |------|----------|--------|
 | Runtime dir | `/run/user/$UID` | `$TMPDIR/xdg-runtime-$UID` (Termux has no `/tmp` or `/run/user`) |
-| Clipboard | `clip.exe` / PowerShell | Termux:API `termux-clipboard-set` / `termux-clipboard-get` |
-| Tmux yank | `clip.exe` | `termux-clipboard-set` when available |
-| Neovim clipboard | WSL clipboard bridge | Termux:API clipboard when available |
+| Clipboard | `clip.exe` / PowerShell | Termux:API `termux-clipboard-set` / `termux-clipboard-get`, guarded by an app-responds probe |
+| Tmux yank | `clip.exe` | `yank.sh` copies to tmux buffer and best-effort to Termux:API clipboard |
+| Neovim clipboard | WSL clipboard bridge | Termux:API clipboard when the add-on app responds |
 | Neovim Discord RPC | enabled | disabled (no value on tablet) |
 | Neovim image previews | enabled | disabled (unreliable in Termux) |
 | Lua LSP | Mason `lua_ls` | Termux `pkg install lua-language-server` (avoids glibc binary) |
@@ -89,13 +94,58 @@ These are the only differences from the Arch dotfiles:
 | Terminal font | kitty `GohuFont 11 Nerd Font Mono` | `~/.termux/font.ttf` downloaded by `install.sh` (no Termux:Styling app) |
 | Terminal colors | kitty `colors.conf` | `~/.termux/colors.properties` with the same palette |
 | Terminal keys/bell | tmux/kitty settings | `~/.termux/termux.properties` (extra keys bar, no bell, margins) |
+| Tablet SSH server | not applicable | Termux:Boot script `~/.termux/boot/start-sshd` (port 8022) |
+
+## Connect to the tablet from Arch (SSH)
+
+`install.sh` links a Termux:Boot script to
+`~/.termux/boot/start-sshd`, which runs `termux-wake-lock` and `sshd` at device
+boot. The Termux:Boot add-on app is a manual install from the same source as
+Termux.
+
+1. Install **Termux:Boot** on the tablet and launch it once so Android
+   registers the boot receiver.
+2. Start the server immediately (or reboot the tablet to have the boot script
+   start it):
+   ```bash
+   sshd
+   termux-wake-lock
+   ```
+   `sshd` listens on port `8022`. Find the tablet's IP in Android Wi-Fi
+   details (or run `termux-wifi-connectioninfo` in Termux); the Termux user is
+   printed by `whoami`.
+3. Authorize Arch's public key on the tablet. Generate one on Arch if needed
+   (`ssh-keygen -t ed25519`), then from the tablet (which already has SSH
+   access to Arch from the step below):
+   ```bash
+   mkdir -p ~/.ssh && chmod 700 ~/.ssh
+   ssh son@192.168.254.152 'cat ~/.ssh/id_ed25519.pub' >> ~/.ssh/authorized_keys
+   chmod 600 ~/.ssh/authorized_keys
+   ```
+4. From Arch:
+   ```bash
+   ssh -p 8022 <termux-user>@<tablet-ip>
+   ```
+   Or add to Arch's `~/.ssh/config`:
+   ```sshconfig
+   Host tablet
+     HostName <tablet-ip>
+     Port 8022
+     User <termux-user>
+     IdentityFile ~/.ssh/id_ed25519
+   ```
+
+Exclude Termux from Android battery optimization and keep `termux-wake-lock`
+active, otherwise Android may kill `sshd` in the background. Only expose port
+8022 on your LAN; use Tailscale/WireGuard for remote access.
 
 ## Manual steps after install
 
 1. **Termux:API app** — install the add-on APK from the same source as Termux
    (F-Droid or GitHub; plugin APKs must match Termux's signature). This makes
-   clipboard and `open` helpers work. The `termux-api` package is installed by
-   `install.sh`, but the app is separate.
+   clipboard helpers work. The `termux-api` package is installed by
+   `install.sh`, but the app is separate; without it `pbcopy`/`pbpaste` print a
+   hint and Neovim falls back to its native clipboard provider.
 2. **Neovim** — first launch downloads LazyVim and plugins:
    ```bash
    nvim
@@ -123,8 +173,9 @@ termux-wake-unlock
 tmux new -As dev       # persistent local dev session
 ```
 
-Useful aliases added when Termux:API is available: `pbcopy`, `pbpaste`, `open`,
-`webopen`, `awake`, `asleep`.
+Useful helpers added when their commands exist: `pbcopy`, `pbpaste`, `open`,
+`webopen`, `awake`, `asleep`. `pbcopy`/`pbpaste` check on first use that the
+Termux:API add-on app is installed and responding.
 
 ## Updating
 
@@ -144,6 +195,8 @@ git pull
 ```
 
 Only symlinks that point into this repo and a Nerd Font installed by
-`install.sh` (verified by its recorded SHA-256) are removed. Packages and cloned
-zsh plugins are not uninstalled. Existing `~/.termux/font.ttf` files that were
-not installed by this repo are left alone.
+`install.sh` (verified by its recorded SHA-256) are removed. This includes the
+`~/.termux/boot/start-sshd` boot script; the Termux:Boot app and `openssh`
+package remain installed. Packages and cloned zsh plugins are not uninstalled.
+Existing `~/.termux/font.ttf` files that were not installed by this repo are
+left alone.

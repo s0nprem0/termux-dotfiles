@@ -6,11 +6,44 @@ if (( $+commands[eza] )); then
   alias tree='eza --tree --icons'       # Tree view
 fi
 
-# Termux/Android helpers. These require the Termux:API add-on app.
+# Termux/Android helpers. Clipboard requires the Termux:API add-on app; the
+# open/webopen and wake helpers come from Termux itself/termux-tools.
 if is_termux; then
   if (( $+commands[termux-clipboard-set] && $+commands[termux-clipboard-get] )); then
-    alias pbcopy='termux-clipboard-set'
-    pbpaste() { termux-clipboard-get; }
+    # The termux-api package installs these commands, but they only work when
+    # the separate Termux:API add-on app is installed and responding. Probe
+    # once on first use so shell startup stays fast and missing-app calls fail
+    # with a clear message instead of silently doing nothing.
+    _termux_api_ready() {
+      if [[ -z "${_TERMUX_API_READY:-}" ]]; then
+        if (( $+commands[termux-battery-status] && $+commands[timeout] )) &&
+           timeout 1 termux-battery-status >/dev/null 2>&1; then
+          _TERMUX_API_READY=yes
+        else
+          _TERMUX_API_READY=no
+        fi
+      fi
+      [[ "$_TERMUX_API_READY" == yes ]]
+    }
+    _termux_api_missing() {
+      print -u2 "zsh: Termux:API app is not installed or not responding; install the Termux:API add-on APK from the same source as Termux."
+    }
+    pbcopy() {
+      if _termux_api_ready; then
+        termux-clipboard-set "$@"
+      else
+        _termux_api_missing
+        return 1
+      fi
+    }
+    pbpaste() {
+      if _termux_api_ready; then
+        termux-clipboard-get "$@"
+      else
+        _termux_api_missing
+        return 1
+      fi
+    }
   fi
 
   if (( $+commands[termux-open] )); then

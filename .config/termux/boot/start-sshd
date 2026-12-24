@@ -1,0 +1,6 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Run by the Termux:Boot add-on app at device boot.
+# Install Termux:Boot from the same source as Termux (F-Droid/GitHub) and
+# launch it once so Android registers the boot receiver.
+termux-wake-lock
+sshd

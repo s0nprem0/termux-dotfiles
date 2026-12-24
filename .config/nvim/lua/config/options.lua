@@ -55,12 +55,31 @@ vim.opt.splitkeep = "cursor"
 -- Add asterisks in block comments
 vim.opt.formatoptions:append({ "r" })
 
--- Termux clipboard support via Termux:API (the add-on app must be installed).
+-- Termux clipboard support via Termux:API. The termux-api package only
+-- provides the commands; they need the separate Termux:API add-on app to be
+-- installed and responding. Probe once and only override Neovim's clipboard
+-- provider when the API actually answers.
 local is_termux = vim.env.TERMUX_VERSION ~= nil
   or (vim.env.PREFIX ~= nil and vim.env.PREFIX:match("com%.termux") ~= nil)
 
-if is_termux and vim.fn.executable("termux-clipboard-set") == 1
-  and vim.fn.executable("termux-clipboard-get") == 1 then
+local function termux_api_ready()
+  if vim.fn.executable("termux-battery-status") == 0 then
+    return false
+  end
+  local ok, proc = pcall(vim.system, { "termux-battery-status" }, { text = true, timeout = 800 })
+  if not ok or proc == nil then
+    return false
+  end
+  local res = proc:wait()
+  return res.code == 0 and res.stdout ~= nil and res.stdout ~= ""
+end
+
+if
+  is_termux
+  and vim.fn.executable("termux-clipboard-set") == 1
+  and vim.fn.executable("termux-clipboard-get") == 1
+  and termux_api_ready()
+then
   vim.g.clipboard = {
     name = "TermuxClipboard",
     copy = {

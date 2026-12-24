@@ -127,7 +127,11 @@ remove_installed_font() {
 remove_installed_font
 restore_backup "$HOME/.termux/font.ttf"
 
+unlink_if_ours "$HOME/.termux/boot/start-sshd"
+restore_backup "$HOME/.termux/boot/start-sshd"
+
 if ! $DRY_RUN; then
+  rmdir "$HOME/.termux/boot" 2>/dev/null || true
   rmdir "$HOME/.termux" 2>/dev/null || true
 fi
 
