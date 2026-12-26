@@ -22,6 +22,7 @@ DO_PKGS=true
 DO_PLUGINS=true
 DO_CHSH=true
 DO_FONT=true
+DO_CHECK=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -30,6 +31,7 @@ for arg in "$@"; do
     --no-plugins)  DO_PLUGINS=false ;;
     --no-chsh)     DO_CHSH=false ;;
     --no-font)     DO_FONT=false ;;
+    --check)       DO_CHECK=true ;;
     -h|--help)
       cat <<'EOF'
 Usage: ./install.sh [options]
@@ -40,6 +42,7 @@ Options:
   --no-plugins    Skip cloning zsh plugins
   --no-chsh       Do not change the default shell to zsh
   --no-font       Skip downloading the Nerd Font into ~/.termux
+  --check         Verify the installed state (read-only) and exit non-zero on failures
   -h, --help      Show this help
 
 Environment:
@@ -65,7 +68,7 @@ is_termux() {
     [[ -d /data/data/com.termux/files/usr ]]
 }
 
-if ! is_termux && ! $DRY_RUN; then
+if ! is_termux && ! $DRY_RUN && ! $DO_CHECK; then
   err "This installer targets Termux. Run it inside the Termux app on your tablet."
   err "Use --dry-run here if you only want to preview the plan."
   exit 1
@@ -452,6 +455,213 @@ set_default_shell() {
     warn "could not change shell automatically; run: chsh -s zsh"
   fi
 }
+
+CHECK_PASS=0
+CHECK_WARN=0
+CHECK_FAIL=0
+
+check_pass() { ok "$*"; CHECK_PASS=$((CHECK_PASS + 1)); }
+check_warn() { warn "$*"; CHECK_WARN=$((CHECK_WARN + 1)); }
+check_fail() { err "$*"; CHECK_FAIL=$((CHECK_FAIL + 1)); }
+
+check_link() {
+  local label="$1" src="$2" dst="$3"
+
+  if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+    check_pass "$label"
+  elif [[ -L "$dst" ]]; then
+    check_fail "$label points to $(readlink "$dst") (expected $src; run ./install.sh)"
+  elif [[ -e "$dst" ]]; then
+    check_fail "$label is not linked: $dst exists (run ./install.sh)"
+  else
+    check_fail "$label missing: $dst (run ./install.sh)"
+  fi
+}
+
+check_git_host() {
+  local src="$DOTFILES/.config/git/hosts/termux.gitconfig"
+  local dst="$CONFIG_HOME/git/host.gitconfig"
+
+  if [[ ! -f "$src" ]]; then
+    check_fail "missing $src"
+  elif [[ -f "$dst" && ! -L "$dst" ]] && [[ "$(cat "$dst")" == "$(cat "$src")" ]]; then
+    check_pass "git host config matches repo source"
+  elif [[ -f "$dst" && ! -L "$dst" ]]; then
+    check_warn "git host config differs from repo source (local override; ./install.sh replaces it with a backup)"
+  elif [[ -e "$dst" || -L "$dst" ]]; then
+    check_fail "git host config is not a regular file: $dst (run ./install.sh)"
+  else
+    check_fail "git host config missing: $dst (run ./install.sh)"
+  fi
+}
+
+check_font() {
+  local font="$TERMUX_RUNTIME_DIR/font.ttf"
+  local marker="$TERMUX_RUNTIME_DIR/.dotfiles-font.sha256"
+
+  if [[ ! -f "$font" ]]; then
+    check_fail "Nerd Font not installed: $font (run ./install.sh)"
+    return
+  fi
+  if [[ ! -f "$marker" ]]; then
+    check_fail "Nerd Font marker missing: $marker (run ./install.sh)"
+    return
+  fi
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    check_fail "sha256sum not found; cannot verify Nerd Font"
+    return
+  fi
+
+  local expected actual
+  expected="$(cat "$marker")"
+  actual="$(sha256_file "$font")"
+  if [[ "$expected" == "$NERD_FONT_SHA256" && "$actual" == "$NERD_FONT_SHA256" ]]; then
+    check_pass "Nerd Font installed and verified (GohuFont 11 Nerd Font Mono)"
+  else
+    check_fail "Nerd Font checksum mismatch (run ./install.sh to reinstall)"
+  fi
+}
+
+CHECK_COMMANDS=(
+  zsh tmux nvim fzf fd rg bat eza zoxide atuin delta
+  git curl wget unzip tar gzip xz sha256sum timeout
+  ssh sshd mosh node npm python clang make lua-language-server
+  termux-clipboard-set termux-clipboard-get termux-battery-status
+  termux-open termux-open-url termux-wake-lock
+)
+
+check_commands() {
+  local missing=() cmd
+  for cmd in "${CHECK_COMMANDS[@]}"; do
+    command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+  done
+
+  if (( ${#missing[@]} == 0 )); then
+    check_pass "required commands present"
+  else
+    check_fail "missing command(s): ${missing[*]} (run ./install.sh)"
+  fi
+}
+
+check_zsh_plugins() {
+  local plugins_dir="$CONFIG_HOME/zsh/plugins"
+  local repos=(
+    zsh-autosuggestions
+    zsh-completions
+    fast-syntax-highlighting
+    fzf-tab
+  )
+  local missing=() repo
+
+  for repo in "${repos[@]}"; do
+    [[ -d "$plugins_dir/$repo/.git" ]] || missing+=("$repo")
+  done
+
+  if (( ${#missing[@]} == 0 )); then
+    check_pass "zsh plugins installed"
+  else
+    check_fail "missing zsh plugin(s): ${missing[*]} (run ./install.sh)"
+  fi
+}
+
+check_termux_api_app() {
+  if ! command -v termux-battery-status >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
+    check_warn "cannot probe Termux:API app (termux-api or coreutils missing)"
+  elif timeout 1 termux-battery-status >/dev/null 2>&1; then
+    check_pass "Termux:API app responds (clipboard, battery, open helpers enabled)"
+  else
+    check_warn "Termux:API app not installed or not responding; install the add-on APK for clipboard/battery helpers"
+  fi
+}
+
+check_nvim_plugins() {
+  local lazy="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy"
+
+  if [[ -d "$lazy/lazy.nvim" ]]; then
+    check_pass "Neovim plugin manager installed (LazyVim bootstrapped)"
+  else
+    check_warn "Neovim plugins not bootstrapped yet; run nvim once with network"
+  fi
+}
+
+check_default_shell() {
+  local login_shell="${SHELL:-}"
+  local termux_shell=""
+
+  if [[ -L "$HOME/.termux/shell" ]]; then
+    termux_shell="$(readlink "$HOME/.termux/shell" || true)"
+  fi
+
+  if [[ "$login_shell" == *zsh || "$termux_shell" == *zsh ]]; then
+    check_pass "default shell is zsh"
+  else
+    check_warn "default shell is not confirmed to be zsh (run: chsh -s zsh)"
+  fi
+}
+
+check_sshd() {
+  if ! command -v sshd >/dev/null 2>&1; then
+    check_fail "sshd not installed (run ./install.sh)"
+    return
+  fi
+
+  if [[ -r /proc/net/tcp ]]; then
+    # Listening sockets are state 0A; port 8022 is 1F56 in /proc/net/tcp.
+    if awk 'FNR > 1 && $4 == "0A" { split($2, a, ":"); if (toupper(a[2]) == "1F56") found = 1 } END { exit !found }' \
+        /proc/net/tcp 2>/dev/null; then
+      check_pass "sshd is listening on port 8022"
+    else
+      check_warn "sshd is not listening on port 8022 (run: sshd)"
+    fi
+    return
+  fi
+
+  # Newer Android releases may hide /proc/net/tcp; probe the loopback port.
+  if command -v timeout >/dev/null 2>&1 &&
+     timeout 1 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8022' >/dev/null 2>&1; then
+    check_pass "sshd is listening on port 8022"
+  else
+    check_warn "sshd is not listening on port 8022 (run: sshd)"
+  fi
+}
+
+run_checks() {
+  info "Checking Termux dotfiles state (read-only) ..."
+
+  check_link "~/.zshenv linked" "$DOTFILES/.zshenv" "$HOME/.zshenv"
+  local name
+  for name in zsh tmux git nvim; do
+    check_link "~/.config/$name linked" "$DOTFILES/.config/$name" "$CONFIG_HOME/$name"
+  done
+  check_link "~/.termux/colors.properties linked" \
+    "$DOTFILES/.config/termux/colors.properties" "$TERMUX_RUNTIME_DIR/colors.properties"
+  check_link "~/.termux/termux.properties linked" \
+    "$DOTFILES/.config/termux/termux.properties" "$TERMUX_RUNTIME_DIR/termux.properties"
+  check_link "~/.termux/boot/start-sshd linked" \
+    "$DOTFILES/.config/termux/boot/start-sshd" "$TERMUX_RUNTIME_DIR/boot/start-sshd"
+
+  check_git_host
+  check_font
+  check_commands
+  check_zsh_plugins
+  check_termux_api_app
+  check_nvim_plugins
+  check_default_shell
+  check_sshd
+
+  echo
+  printf '  %d passed, %d warning(s), %d failure(s)\n' \
+    "$CHECK_PASS" "$CHECK_WARN" "$CHECK_FAIL"
+  (( CHECK_FAIL == 0 ))
+}
+
+if $DO_CHECK; then
+  if run_checks; then
+    exit 0
+  else
+    exit 1
+  fi
+fi
 
 info "Deploying Termux dotfiles from $DOTFILES"
 install_packages
