@@ -77,11 +77,38 @@ restore_backup() {
   fi
 }
 
+remove_generated_git_host() {
+  local src="$DOTFILES/.config/git/hosts/termux.gitconfig"
+  local dst="$CONFIG_HOME/git/host.gitconfig"
+
+  [[ -e "$dst" && ! -L "$dst" ]] || return 0
+
+  if [[ -f "$src" ]] && [[ "$(cat "$dst")" == "$(cat "$src")" ]]; then
+    if $DRY_RUN; then
+      echo "Would remove: $dst (generated git host config)"
+    else
+      rm -f "$dst"
+      ok "removed generated git host config"
+    fi
+  else
+    local real_dst="$dst"
+    if [[ -L "$CONFIG_HOME/git" ]]; then
+      real_dst="$(readlink "$CONFIG_HOME/git")/host.gitconfig"
+    fi
+    warn "leaving $real_dst (differs from repo source; not removing)"
+  fi
+}
+
 info "Unlinking Termux dotfiles ..."
+# Remove the generated host config while ~/.config/git still points at the
+# repo; unlinking the git dir first would hide the file from this check.
+remove_generated_git_host
+
 for name in zsh tmux git nvim; do
   unlink_if_ours "$CONFIG_HOME/$name"
   restore_backup "$CONFIG_HOME/$name"
 done
+restore_backup "$CONFIG_HOME/git/host.gitconfig"
 
 unlink_if_ours "$HOME/.zshenv"
 restore_backup "$HOME/.zshenv"

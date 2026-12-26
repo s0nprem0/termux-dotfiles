@@ -195,12 +195,23 @@ deploy_git_host() {
     return
   }
 
+  if [[ -f "$dst" && ! -L "$dst" ]] && [[ "$(cat "$dst")" == "$(cat "$src")" ]]; then
+    ok "git host config up to date"
+    return
+  fi
+
   if $DRY_RUN; then
     echo "Would copy: $src -> $dst"
     return
   fi
 
   mkdir -p "$CONFIG_HOME/git"
+  if [[ -e "$dst" && ! -L "$dst" ]]; then
+    rotate_backup "$dst"
+    warn "backed up existing git host config to host.gitconfig.bak"
+  elif [[ -L "$dst" ]]; then
+    rm -f "$dst"
+  fi
   cp "$src" "$dst"
   ok "wrote git host config"
 }
