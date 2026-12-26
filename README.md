@@ -10,10 +10,11 @@ tmux, git, or Neovim.
 .
 ├── install.sh              # install packages, deploy symlinks, clone plugins
 ├── uninstall.sh            # remove managed symlinks, optionally restore backups
+├── update.sh               # pull, update plugins, re-run install.sh, verify
 ├── .zshenv                 # sets ZDOTDIR=~/.config/zsh
 └── .config/
     ├── zsh/                # shell config (zsh)
-    ├── tmux/               # tmux config + yank.sh clipboard helper
+    ├── tmux/               # tmux config, yank.sh, status.sh (battery + clock)
     ├── git/                # shared git config + hosts/termux.gitconfig
     ├── nvim/               # LazyVim-based Neovim config
     └── termux/             # colors.properties, termux.properties, boot/start-sshd
@@ -59,10 +60,11 @@ In Termux (install the APK from F-Droid or GitHub, not the Play Store build):
 
 ```bash
 pkg install -y git
-git clone <your-repo-url> ~/termux-dotfiles
+git clone https://github.com/s0nprem0/termux-dotfiles ~/termux-dotfiles
 cd ~/termux-dotfiles
 ./install.sh --dry-run
 ./install.sh
+./install.sh --check      # read-only verification
 exec zsh
 ```
 
@@ -73,28 +75,38 @@ want the config links without installing packages:
 ./install.sh --no-packages
 ```
 
+`./install.sh --check` is a read-only doctor: it verifies the managed symlinks,
+`host.gitconfig`, the Nerd Font checksum, required commands, zsh plugins, and
+reports warnings for manual steps (Termux:API app, Neovim bootstrap, default
+shell, sshd listening on 8022). It exits non-zero if any hard check fails, so
+it is safe to run after reboots or updates.
+
 The installer is idempotent and backs up existing real config files/dirs to
-`*.bak` before linking.
+`*.bak` before linking. `~/.config/git/host.gitconfig` is copied from
+`.config/git/hosts/termux.gitconfig` (with the same `.bak` rotation when it
+differs) rather than symlinked, so machine-local overrides are not tracked by
+git.
 
 ## Termux-specific adaptations
 
 These are the only differences from the Arch dotfiles:
 
-| Area | Arch/WSL | Termux |
-|------|----------|--------|
-| Runtime dir | `/run/user/$UID` | `$TMPDIR/xdg-runtime-$UID` (Termux has no `/tmp` or `/run/user`) |
-| Clipboard | `clip.exe` / PowerShell | Termux:API `termux-clipboard-set` / `termux-clipboard-get`, guarded by an app-responds probe |
-| Tmux yank | `clip.exe` | `yank.sh` copies to tmux buffer and best-effort to Termux:API clipboard |
-| Neovim clipboard | WSL clipboard bridge | Termux:API clipboard when the add-on app responds |
-| Neovim Discord RPC | enabled | disabled (no value on tablet) |
-| Neovim image previews | enabled | disabled (unreliable in Termux) |
-| Lua LSP | Mason `lua_ls` | Termux `pkg install lua-language-server` (avoids glibc binary) |
-| Git credentials | libsecret / Windows GCM | in-memory `cache --timeout=3600` + SSH keys |
-| WSL interop | `explorer`, `wslpath`, etc. | removed; Termux `open`/`webopen` instead |
-| Terminal font | kitty `GohuFont 11 Nerd Font Mono` | `~/.termux/font.ttf` downloaded by `install.sh` (no Termux:Styling app) |
-| Terminal colors | kitty `colors.conf` | `~/.termux/colors.properties` with the same palette |
-| Terminal keys/bell | tmux/kitty settings | `~/.termux/termux.properties` (extra keys bar, no bell, margins) |
-| Tablet SSH server | not applicable | Termux:Boot script `~/.termux/boot/start-sshd` (port 8022) |
+| Area                  | Arch/WSL                           | Termux                                                                                       |
+| --------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| Runtime dir           | `/run/user/$UID`                   | `$TMPDIR/xdg-runtime-$UID` (Termux has no `/tmp` or `/run/user`)                             |
+| Clipboard             | `clip.exe` / PowerShell            | Termux:API `termux-clipboard-set` / `termux-clipboard-get`, guarded by an app-responds probe |
+| Tmux yank             | `clip.exe`                         | `yank.sh` copies to tmux buffer and best-effort to Termux:API clipboard                      |
+| Neovim clipboard      | WSL clipboard bridge               | Termux:API clipboard when the add-on app responds                                            |
+| Neovim Discord RPC    | enabled                            | disabled (no value on tablet)                                                                |
+| Neovim image previews | enabled                            | disabled (unreliable in Termux)                                                              |
+| Lua LSP               | Mason `lua_ls`                     | Termux `pkg install lua-language-server` (avoids glibc binary)                               |
+| Git credentials       | libsecret / Windows GCM            | in-memory `cache --timeout=3600` + SSH keys                                                  |
+| WSL interop           | `explorer`, `wslpath`, etc.        | removed; Termux `open`/`webopen` instead                                                     |
+| Terminal font         | kitty `GohuFont 11 Nerd Font Mono` | `~/.termux/font.ttf` downloaded by `install.sh` (no Termux:Styling app)                      |
+| Terminal colors       | kitty `colors.conf`                | `~/.termux/colors.properties` with Matugen base + Catppuccin-aligned ANSI hues |
+| Terminal keys/bell    | tmux/kitty settings                | `~/.termux/termux.properties` (extra keys bar, no bell, margins)                             |
+| Shell prompt identity | `user@host`                        | `termux` instead of Android UID + `localhost` (override with `TERMUX_PROMPT_NAME`)           |
+| Tablet SSH server     | not applicable                     | Termux:Boot script `~/.termux/boot/start-sshd` (port 8022)                                   |
 
 ## Connect to the tablet from Arch (SSH)
 
@@ -181,10 +193,15 @@ Termux:API add-on app is installed and responding.
 
 ```bash
 cd ~/termux-dotfiles
-git pull
-./install.sh --dry-run
-./install.sh
+./update.sh --dry-run
+./update.sh
 ```
+
+`update.sh` runs `git pull --ff-only`, updates the cloned zsh plugins, syncs
+Neovim plugins headlessly (`nvim --headless "+Lazy! sync" +qa`), re-runs
+`install.sh`, and finishes with `./install.sh --check`. Set `SKIP_UPGRADE=1` to
+skip `pkg upgrade` during the install step. Use `--no-pull`, `--no-plugins`,
+`--no-nvim`, or `--no-install` to skip individual steps.
 
 ## Rollback
 
@@ -194,9 +211,10 @@ git pull
 ./uninstall.sh --restore-backups
 ```
 
-Only symlinks that point into this repo and a Nerd Font installed by
-`install.sh` (verified by its recorded SHA-256) are removed. This includes the
-`~/.termux/boot/start-sshd` boot script; the Termux:Boot app and `openssh`
-package remain installed. Packages and cloned zsh plugins are not uninstalled.
-Existing `~/.termux/font.ttf` files that were not installed by this repo are
-left alone.
+Only symlinks that point into this repo, a generated
+`~/.config/git/host.gitconfig` that still matches the repo source, and a Nerd
+Font installed by `install.sh` (verified by its recorded SHA-256) are removed.
+This includes the `~/.termux/boot/start-sshd` boot script; the Termux:Boot app
+and `openssh` package remain installed. A `host.gitconfig` you edited locally is
+left alone. Packages and cloned zsh plugins are not uninstalled. Existing
+`~/.termux/font.ttf` files that were not installed by this repo are left alone.
