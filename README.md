@@ -18,6 +18,7 @@ tmux, git, or Neovim.
     ├── tmux/               # tmux config, yank.sh, status.sh (battery + clock)
     ├── git/                # shared git config + hosts/termux.gitconfig
     ├── nvim/               # LazyVim-based Neovim config
+    ├── opencode/           # OpenCode config, agents, skills, commands, plugin
     └── termux/             # colors.properties, termux.properties, boot/start-sshd
 ```
 
@@ -78,6 +79,14 @@ works when `termux-change-repo` is not installed yet.
 - If the pinned mirror later becomes unreachable, run `mirror auto` or rerun
   `./install.sh` (or `./update.sh`, which re-benchmarks) to pick a new fastest
   mirror, or use `mirror group` / `termux-change-repo` for automatic failover.
+
+## OpenCode
+
+`install.sh` symlinks `~/.config/opencode` to `.config/opencode`, importing the
+agents, skills, commands, instructions, and plugins from the Arch dotfiles.
+Local state such as `.config/opencode/service.json` stays ignored. The
+`opencode.jsonc` provider config still expects its own secrets on the machine
+(for example `CONTEXT7_API_KEY` and `~/.secrets/freellmapi-key`).
 
 ## Install on the tablet
 

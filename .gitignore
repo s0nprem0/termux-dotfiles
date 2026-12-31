@@ -1,6 +1,9 @@
 # Generated per-host git settings (install.sh copies hosts/termux.gitconfig)
 .config/git/host.gitconfig
 
+# Local OpenCode service state / secrets
+.config/opencode/service.json
+
 # Zsh plugins are cloned by install.sh / plugin.zsh
 .config/zsh/plugins/
 

@@ -1059,7 +1059,7 @@ run_checks() {
 
   check_link "~/.zshenv linked" "$DOTFILES/.zshenv" "$HOME/.zshenv"
   local name
-  for name in zsh tmux git nvim; do
+  for name in zsh tmux git nvim opencode; do
     check_link "~/.config/$name linked" "$DOTFILES/.config/$name" "$CONFIG_HOME/$name"
   done
   check_link "~/.termux/colors.properties linked" \
@@ -1109,6 +1109,7 @@ link_dir zsh
 link_dir tmux
 link_dir git
 link_dir nvim
+link_dir opencode
 link_root_file .zshenv
 deploy_git_host
 

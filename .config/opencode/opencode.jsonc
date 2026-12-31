@@ -1,0 +1,32 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "context7": {
+        "type": "remote",
+        "url": "https://mcp.context7.com/mcp",
+        "oauth": false,
+        "headers": {
+          "CONTEXT7_API_KEY": "{env:CONTEXT7_API_KEY}"
+        }
+      }
+    }
+  },
+  "plugins": ["opencode-froggy"],
+  "providers": {
+    "freellmapi": {
+      "name": "FreeLLMAPI",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://localhost:3001/v1",
+        "apiKey": "{file:~/.secrets/freellmapi-key}"
+      },
+      "models": {
+        "auto": {
+          "name": "Auto (FreeLLMAPI)",
+          "limit": { "context": 102400, "output": 8192 }
+        }
+      }
+    }
+  }
+}

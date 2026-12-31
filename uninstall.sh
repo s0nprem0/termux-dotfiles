@@ -104,7 +104,7 @@ info "Unlinking Termux dotfiles ..."
 # repo; unlinking the git dir first would hide the file from this check.
 remove_generated_git_host
 
-for name in zsh tmux git nvim; do
+for name in zsh tmux git nvim opencode; do
   unlink_if_ours "$CONFIG_HOME/$name"
   restore_backup "$CONFIG_HOME/$name"
 done
