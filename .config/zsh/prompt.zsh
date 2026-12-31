@@ -53,31 +53,22 @@ add-zsh-hook preexec _prompt_timer_preexec
 add-zsh-hook precmd _prompt_timer_precmd
 add-zsh-hook precmd _prompt_vcs_info
 
-PROMPT_ALTERNATIVE=twoline
+PROMPT_ALTERNATIVE=oneline
 
 configure_prompt() {
     local venv='${VIRTUAL_ENV:+(${VIRTUAL_ENV:t})}'
-
-    # Termux accounts use an Android UID (u0_a...) and the hostname is usually
-    # "localhost", so show a clean label instead. Override it with
-    # TERMUX_PROMPT_NAME in ~/.config/zsh/.zshenv if you want another name.
-    local prompt_identity='%n@%m'
-    if (( $+functions[is_termux] )) && is_termux; then
-        prompt_identity="${TERMUX_PROMPT_NAME:-termux}"
-    fi
 
     case "$PROMPT_ALTERNATIVE" in
         twoline)
             PROMPT=$'%F{green}┌──'
             PROMPT+="$venv"
-            PROMPT+="──(%B%F{blue}${prompt_identity}%b%f)-[%B%4~%b]"$'\n'
-            PROMPT+=$'└─%F{red}%(?..✗ %? )%f'
+            PROMPT+=$'[%B%F{blue}%4~%b]\n'
+            PROMPT+=$'%F{green}└─%f%F{red}%(?..✗ %? )%f'
             PROMPT+=$'%(#.%B%F{red}#%b.%F{blue}$)%f '
             RPROMPT='%F{yellow}${_PROMPT_DURATION_STR}%f%F{cyan}${vcs_info_msg_0_}%f'
             ;;
         oneline)
             PROMPT="$venv"
-            PROMPT+="%B%F{blue}${prompt_identity}%b%f:"
             PROMPT+=$'%B%F{green}%4~%b%f '
             PROMPT+=$'%F{red}%(?..✗ %? )%f'
             PROMPT+=$'%(#.%B%F{red}#%b.%F{blue}$)%f '

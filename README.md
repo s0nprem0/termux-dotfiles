@@ -130,7 +130,7 @@ These are the only differences from the Arch dotfiles:
 | Terminal font         | kitty `GohuFont 11 Nerd Font Mono` | `~/.termux/font.ttf` downloaded by `install.sh` (no Termux:Styling app)                      |
 | Terminal colors       | kitty `colors.conf`                | `~/.termux/colors.properties` with Matugen base + Catppuccin-aligned ANSI hues |
 | Terminal keys/bell    | tmux/kitty settings                | `~/.termux/termux.properties` (extra keys bar, no bell, margins)                             |
-| Shell prompt identity | `user@host`                        | `termux` instead of Android UID + `localhost` (override with `TERMUX_PROMPT_NAME`)           |
+| Shell prompt          | one-line with path                 | same one-line path-only prompt (Alt+P toggles two-line; no user@host)                        |
 | Tablet SSH server     | not applicable                     | `termux-services` (runit) `sshd` service (port 8022) + Termux:Boot script to start it         |
 
 ## Connect to the tablet from Arch (SSH)
