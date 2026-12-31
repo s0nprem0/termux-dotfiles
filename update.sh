@@ -10,11 +10,13 @@ DO_PULL=true
 DO_PLUGINS=true
 DO_NVIM=true
 DO_INSTALL=true
+INSTALL_ARGS=()
 
 for arg in "$@"; do
   case "$arg" in
     --dry-run)    DRY_RUN=true ;;
     --no-pull)    DO_PULL=false ;;
+    --no-mirror)  INSTALL_ARGS+=(--no-mirror) ;;
     --no-plugins) DO_PLUGINS=false ;;
     --no-nvim)    DO_NVIM=false ;;
     --no-install) DO_INSTALL=false ;;
@@ -28,6 +30,7 @@ then re-run install.sh and verify the result with install.sh --check.
 Options:
   --dry-run      Show what would be updated without changing anything
   --no-pull      Skip git pull
+  --no-mirror    Skip re-benchmarking the Termux package mirror
   --no-plugins   Skip updating zsh plugins
   --no-nvim      Skip Neovim (LazyVim) plugin sync
   --no-install   Skip re-running install.sh
@@ -160,12 +163,12 @@ apply_install() {
 
   if $DRY_RUN; then
     info "Previewing install.sh ..."
-    "$installer" --dry-run
+    "$installer" --dry-run "${INSTALL_ARGS[@]}"
     return
   fi
 
   info "Re-applying dotfiles ..."
-  "$installer"
+  "$installer" "${INSTALL_ARGS[@]}"
 
   info "Verifying installation ..."
   if "$installer" --check; then

@@ -8,7 +8,7 @@ tmux, git, or Neovim.
 
 ```text
 .
-├── install.sh              # install packages, deploy symlinks, clone plugins
+├── install.sh              # pick fastest mirror, install packages, deploy symlinks, clone plugins
 ├── uninstall.sh            # remove managed symlinks, optionally restore backups
 ├── update.sh               # pull, update plugins, re-run install.sh, verify
 ├── .zshenv                 # sets ZDOTDIR=~/.config/zsh
@@ -53,6 +53,24 @@ already installed. To skip it entirely (offline install), run:
 
 If you bump `NERD_FONT_VERSION` in `install.sh`, update the archive and font
 SHA-256 values next to it.
+
+## Package mirror selection
+
+Before refreshing package lists, `install.sh` benchmarks the Termux mirrors
+bundled in `$PREFIX/etc/termux/mirrors` (12 in parallel, 5 s timeout each),
+pinging each mirror's `dists/stable/Release`. It pins the fastest reachable
+mirror in `$PREFIX/etc/termux/chosen_mirrors` and rewrites the apt sources
+(`sources.list` or `sources.list.d/*.sources`, including `root`/`x11` when
+present) to match. This avoids the slow or blocked default mirror and also
+works when `termux-change-repo` is not installed yet.
+
+- Skip it with `./install.sh --no-mirror` (for example, if you prefer
+  `termux-change-repo`'s rotating mirror group).
+- `./install.sh --check` verifies the selected mirror responds and reports the
+  pinned mirror.
+- If the pinned mirror later becomes unreachable, rerun `./install.sh` (or
+  `./update.sh`, which re-benchmarks) to pick a new fastest mirror, or run
+  `termux-change-repo` to switch to a mirror group with automatic failover.
 
 ## Install on the tablet
 
@@ -199,9 +217,10 @@ cd ~/termux-dotfiles
 
 `update.sh` runs `git pull --ff-only`, updates the cloned zsh plugins, syncs
 Neovim plugins headlessly (`nvim --headless "+Lazy! sync" +qa`), re-runs
-`install.sh`, and finishes with `./install.sh --check`. Set `SKIP_UPGRADE=1` to
-skip `pkg upgrade` during the install step. Use `--no-pull`, `--no-plugins`,
-`--no-nvim`, or `--no-install` to skip individual steps.
+`install.sh` (which also re-benchmarks the package mirror), and finishes with
+`./install.sh --check`. Set `SKIP_UPGRADE=1` to skip `pkg upgrade` during the
+install step. Use `--no-pull`, `--no-mirror`, `--no-plugins`, `--no-nvim`, or
+`--no-install` to skip individual steps.
 
 ## Rollback
 
@@ -218,3 +237,5 @@ This includes the `~/.termux/boot/start-sshd` boot script; the Termux:Boot app
 and `openssh` package remain installed. A `host.gitconfig` you edited locally is
 left alone. Packages and cloned zsh plugins are not uninstalled. Existing
 `~/.termux/font.ttf` files that were not installed by this repo are left alone.
+The pinned package mirror (`$PREFIX/etc/termux/chosen_mirrors` and the apt
+sources rewritten by `install.sh`) is system config and is not reverted.

@@ -6,6 +6,22 @@ set -euo pipefail
 DOTFILES="${DOTFILES:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 TERMUX_RUNTIME_DIR="$HOME/.termux"
+PREFIX_DIR="${PREFIX:-/data/data/com.termux/files/usr}"
+MIRROR_DIR="$PREFIX_DIR/etc/termux/mirrors"
+MIRROR_CONNECT_TIMEOUT=3
+MIRROR_MAX_TIME=5
+
+# Used only if termux-tools did not ship its mirror definitions.
+FALLBACK_MIRRORS=(
+  "https://packages-cf.termux.dev/apt/termux-main|https://packages-cf.termux.dev/apt/termux-root|https://packages-cf.termux.dev/apt/termux-x11"
+  "https://packages.termux.dev/apt/termux-main|https://packages.termux.dev/apt/termux-root|https://packages.termux.dev/apt/termux-x11"
+  "https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main|https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-root|https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-x11"
+  "https://mirrors.bfsu.edu.cn/termux/apt/termux-main|https://mirrors.bfsu.edu.cn/termux/apt/termux-root|https://mirrors.bfsu.edu.cn/termux/apt/termux-x11"
+  "https://mirrors.aliyun.com/termux/termux-main|https://mirrors.aliyun.com/termux/termux-root|https://mirrors.aliyun.com/termux/termux-x11"
+  "https://mirrors.ustc.edu.cn/termux/termux-main|https://mirrors.ustc.edu.cn/termux/termux-root|https://mirrors.ustc.edu.cn/termux/termux-x11"
+  "https://mirror.freedif.org/termux/termux-main|https://mirror.freedif.org/termux/termux-root|https://mirror.freedif.org/termux/termux-x11"
+  "https://plug-mirror.rcac.purdue.edu/termux/termux-main|https://plug-mirror.rcac.purdue.edu/termux/termux-root|https://plug-mirror.rcac.purdue.edu/termux/termux-x11"
+)
 
 # GohuFont 11 Nerd Font Mono, pinned to the Nerd Fonts release archive and
 # verified by hash. Termux reads ~/.termux/font.ttf directly, so no
@@ -19,6 +35,7 @@ NERD_FONT_SHA256="3b8170f8f89679942c29fa144d85e7ca55eb90a15f4faad3b81d77ccd7afd5
 
 DRY_RUN=false
 DO_PKGS=true
+DO_MIRROR=true
 DO_PLUGINS=true
 DO_CHSH=true
 DO_FONT=true
@@ -28,6 +45,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run)     DRY_RUN=true ;;
     --no-packages) DO_PKGS=false ;;
+    --no-mirror)   DO_MIRROR=false ;;
     --no-plugins)  DO_PLUGINS=false ;;
     --no-chsh)     DO_CHSH=false ;;
     --no-font)     DO_FONT=false ;;
@@ -38,7 +56,8 @@ Usage: ./install.sh [options]
 
 Options:
   --dry-run       Show the plan without changing anything
-  --no-packages   Skip pkg update/upgrade/install
+  --no-packages   Skip pkg update/upgrade/install (and mirror selection)
+  --no-mirror     Skip benchmarking and pinning the fastest Termux mirror
   --no-plugins    Skip cloning zsh plugins
   --no-chsh       Do not change the default shell to zsh
   --no-font       Skip downloading the Nerd Font into ~/.termux
@@ -89,6 +108,279 @@ TERMUX_PKGS=(
   git curl wget unzip tar gzip xz-utils
 )
 
+mirror_info() {
+  local file="$1"
+  (
+    unset MAIN ROOT X11 WEIGHT
+    # shellcheck disable=SC1090
+    source "$file" >/dev/null 2>&1 || exit 1
+    printf '%s\t%s\t%s\t%s\n' "${MAIN:-}" "${ROOT:-}" "${X11:-}" "${WEIGHT:-}"
+  )
+}
+
+termux_has_repo() {
+  local repo="$1" dir="$PREFIX_DIR/etc/apt/sources.list.d"
+  [[ -f "$dir/$repo.sources" || -f "$dir/$repo.list" ]]
+}
+
+current_main_mirror_url() {
+  local apt_dir="$PREFIX_DIR/etc/apt"
+  if [[ -f "$apt_dir/sources.list.d/main.sources" ]]; then
+    awk '/^[[:space:]]*URIs:[[:space:]]+/ { print $2; exit }' \
+      "$apt_dir/sources.list.d/main.sources"
+  elif [[ -f "$apt_dir/sources.list" ]]; then
+    awk '/^[[:space:]]*deb[[:space:]]+https?:\/\// { print $2; exit }' \
+      "$apt_dir/sources.list"
+  fi
+}
+
+rewrite_deb822_uri() {
+  local file="$1" url="$2" safe
+  [[ -n "$url" ]] || return 1
+  grep -qE '^[[:space:]]*URIs:[[:space:]]+' "$file" || return 1
+  safe="${url//\\/\\\\}"
+  safe="${safe//&/\\&}"
+  safe="${safe//|/\\|}"
+  sed -i -E "s|^([[:space:]]*URIs:[[:space:]]*).*|\1${safe}|" "$file" || return 1
+}
+
+rewrite_legacy_deb() {
+  local file="$1" url="$2" safe
+  [[ -n "$url" ]] || return 1
+  grep -qE '^[[:space:]]*deb[[:space:]]+https?://' "$file" || return 1
+  safe="${url//\\/\\\\}"
+  safe="${safe//&/\\&}"
+  safe="${safe//|/\\|}"
+  sed -i -E "s|^([[:space:]]*deb[[:space:]]+)https?://[^[:space:]]+|\1${safe}|" "$file" || return 1
+}
+
+apply_mirror_sources() {
+  local main="$1" root="$2" x11="$3"
+  local apt_dir="$PREFIX_DIR/etc/apt"
+  local updated=0
+
+  if [[ -f "$apt_dir/sources.list.d/main.sources" ]] &&
+     rewrite_deb822_uri "$apt_dir/sources.list.d/main.sources" "$main"; then
+    updated=1
+  fi
+  if [[ -f "$apt_dir/sources.list.d/main.list" ]] &&
+     rewrite_legacy_deb "$apt_dir/sources.list.d/main.list" "$main"; then
+    updated=1
+  fi
+  if [[ -f "$apt_dir/sources.list" ]] &&
+     rewrite_legacy_deb "$apt_dir/sources.list" "$main"; then
+    updated=1
+  fi
+
+  if [[ -n "$root" ]]; then
+    if [[ -f "$apt_dir/sources.list.d/root.sources" ]] &&
+       rewrite_deb822_uri "$apt_dir/sources.list.d/root.sources" "$root"; then
+      updated=1
+    fi
+    if [[ -f "$apt_dir/sources.list.d/root.list" ]] &&
+       rewrite_legacy_deb "$apt_dir/sources.list.d/root.list" "$root"; then
+      updated=1
+    fi
+  fi
+
+  if [[ -n "$x11" ]]; then
+    if [[ -f "$apt_dir/sources.list.d/x11.sources" ]] &&
+       rewrite_deb822_uri "$apt_dir/sources.list.d/x11.sources" "$x11"; then
+      updated=1
+    fi
+    if [[ -f "$apt_dir/sources.list.d/x11.list" ]] &&
+       rewrite_legacy_deb "$apt_dir/sources.list.d/x11.list" "$x11"; then
+      updated=1
+    fi
+  fi
+
+  if (( updated == 0 )); then
+    warn "no apt sources file could be updated under $apt_dir"
+  else
+    ok "updated apt sources for the selected mirror"
+  fi
+}
+
+collect_mirror_candidates() {
+  local -n _out="$1"
+  local fallback_dir="$2"
+  local f spec main root x11 i=0 count=0
+
+  if [[ -d "$MIRROR_DIR" ]]; then
+    shopt -s nullglob
+    local files=(
+      "$MIRROR_DIR/default"
+      "$MIRROR_DIR"/asia/*
+      "$MIRROR_DIR"/chinese_mainland/*
+      "$MIRROR_DIR"/europe/*
+      "$MIRROR_DIR"/north_america/*
+      "$MIRROR_DIR"/oceania/*
+      "$MIRROR_DIR"/russia/*
+      "$MIRROR_DIR"/south_america/*
+    )
+    shopt -u nullglob
+    for f in "${files[@]}"; do
+      if [[ -f "$f" ]]; then
+        _out+=("$f")
+        count=$((count + 1))
+      fi
+    done
+  fi
+
+  if (( count == 0 )); then
+    mkdir -p "$fallback_dir"
+    for spec in "${FALLBACK_MIRRORS[@]}"; do
+      IFS='|' read -r main root x11 <<< "$spec"
+      f="$fallback_dir/mirror-$i"
+      printf 'WEIGHT=1\nMAIN="%s"\nROOT="%s"\nX11="%s"\n' \
+        "$main" "$root" "$x11" > "$f"
+      _out+=("$f")
+      i=$((i + 1))
+    done
+  fi
+}
+
+run_mirror_batch() {
+  local results="$1"
+  shift
+  local entry main file pids=() pid
+  for entry in "$@"; do
+    main="${entry%%$'\t'*}"
+    file="${entry#*$'\t'}"
+    (
+      local elapsed
+      elapsed="$(curl -fsSL --max-time "$MIRROR_MAX_TIME" \
+        --connect-timeout "$MIRROR_CONNECT_TIMEOUT" -o /dev/null \
+        -w '%{time_total}' "${main%/}/dists/stable/Release" 2>/dev/null)" || exit 0
+      [[ "$elapsed" =~ ^[0-9]+(\.[0-9]+)?$ ]] || exit 0
+      printf '%s\t%s\n' "$elapsed" "$file" >> "$results"
+    ) &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || true
+  done
+}
+
+configure_mirror() {
+  if ! $DO_MIRROR; then
+    warn "Skipping mirror selection (--no-mirror)"
+    return
+  fi
+
+  if $DRY_RUN; then
+    echo "Would benchmark Termux mirrors and pin the fastest under $PREFIX_DIR/etc/termux/chosen_mirrors"
+    return
+  fi
+
+  if ! command -v curl >/dev/null 2>&1; then
+    warn "curl not found; skipping mirror benchmark"
+    return
+  fi
+
+  if [[ ! -d "$PREFIX_DIR/etc/apt" ]]; then
+    warn "Termux apt config not found under $PREFIX_DIR/etc/apt; skipping mirror benchmark"
+    return
+  fi
+
+  info "Benchmarking Termux package mirrors ..."
+  local tmp
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-mirror.XXXXXX")" || {
+    warn "could not create temp dir; skipping mirror benchmark"
+    return
+  }
+
+  local candidates=()
+  collect_mirror_candidates candidates "$tmp/fallback"
+  if (( ${#candidates[@]} == 0 )); then
+    rm -rf "$tmp"
+    warn "no mirror definitions found; keeping current mirror"
+    return
+  fi
+
+  local need_root=false need_x11=false
+  if termux_has_repo root; then need_root=true; fi
+  if termux_has_repo x11; then need_x11=true; fi
+
+  local entries=() f info main root x11 weight
+  for f in "${candidates[@]}"; do
+    info="$(mirror_info "$f")" || continue
+    IFS=$'\t' read -r main root x11 weight <<< "$info"
+    [[ "$main" =~ ^https?://[^[:space:]]+$ ]] || continue
+    if $need_root && [[ -z "$root" ]]; then
+      continue
+    fi
+    if $need_x11 && [[ -z "$x11" ]]; then
+      continue
+    fi
+    entries+=("$main"$'\t'"$f")
+  done
+
+  if (( ${#entries[@]} == 0 )); then
+    rm -rf "$tmp"
+    warn "no usable mirror definitions found; keeping current mirror"
+    return
+  fi
+
+  local results="$tmp/results"
+  : > "$results"
+  local batch=() count=0 entry
+  for entry in "${entries[@]}"; do
+    batch+=("$entry")
+    count=$((count + 1))
+    if (( count >= 12 )); then
+      run_mirror_batch "$results" "${batch[@]}"
+      batch=()
+      count=0
+    fi
+  done
+  if (( count > 0 )); then
+    run_mirror_batch "$results" "${batch[@]}"
+  fi
+
+  local best_line best_time best_file
+  best_line="$(sort -n -k1,1 "$results" 2>/dev/null | head -n1 || true)"
+  if [[ -z "$best_line" ]]; then
+    rm -rf "$tmp"
+    warn "no reachable Termux mirror found; keeping current configuration"
+    return
+  fi
+  best_time="${best_line%%$'\t'*}"
+  best_file="${best_line#*$'\t'}"
+
+  if [[ "$best_file" == "$tmp"/* ]]; then
+    local persisted="$PREFIX_DIR/etc/termux/dotfiles-selected-mirror"
+    mkdir -p "$(dirname "$persisted")"
+    cp "$best_file" "$persisted"
+    best_file="$persisted"
+  fi
+  rm -rf "$tmp"
+
+  local best_main best_root best_x11 best_host
+  info="$(mirror_info "$best_file")" || {
+    warn "failed to read selected mirror definition"
+    return
+  }
+  IFS=$'\t' read -r best_main best_root best_x11 weight <<< "$info"
+  best_host="${best_main#*://}"
+  best_host="${best_host%%/*}"
+
+  local chosen="$PREFIX_DIR/etc/termux/chosen_mirrors"
+  if [[ -L "$chosen" && "$(readlink "$chosen")" == "$best_file" ]]; then
+    ok "fastest mirror already pinned: $best_host (${best_time}s)"
+  else
+    mkdir -p "$(dirname "$chosen")"
+    if [[ -e "$chosen" && ! -L "$chosen" ]]; then
+      rotate_backup "$chosen"
+      warn "backed up existing chosen_mirrors"
+    fi
+    ln -sfn "$best_file" "$chosen"
+    ok "pinned fastest mirror: $best_host (${best_time}s)"
+  fi
+
+  apply_mirror_sources "$best_main" "$best_root" "$best_x11"
+}
+
 install_packages() {
   if ! $DO_PKGS; then
     warn "Skipping packages (--no-packages)"
@@ -96,6 +388,7 @@ install_packages() {
   fi
 
   if $DRY_RUN; then
+    echo "Would benchmark Termux mirrors and pin the fastest"
     echo "Would run: pkg update"
     if [[ "${SKIP_UPGRADE:-0}" != "1" ]]; then
       echo "Would run: pkg upgrade -y"
@@ -108,6 +401,9 @@ install_packages() {
     warn "pkg not found; skipping package install"
     return
   fi
+
+  info "Configuring Termux package mirror ..."
+  configure_mirror
 
   info "Refreshing Termux package lists ..."
   pkg update || warn "pkg update failed; continuing with existing lists"
@@ -564,6 +860,38 @@ check_zsh_plugins() {
   fi
 }
 
+check_mirror() {
+  local chosen="$PREFIX_DIR/etc/termux/chosen_mirrors"
+  local url target
+
+  url="$(current_main_mirror_url || true)"
+  if [[ -z "$url" ]]; then
+    check_warn "no main package mirror configured (run ./install.sh or termux-change-repo)"
+  elif ! command -v curl >/dev/null 2>&1; then
+    check_warn "curl not found; cannot verify package mirror: $url"
+  elif curl -fsSIL --max-time 5 --connect-timeout 3 \
+      "$url/dists/stable/Release" >/dev/null 2>&1; then
+    check_pass "package mirror reachable: $url"
+  else
+    check_warn "package mirror did not respond: $url (run ./install.sh to pick the fastest reachable mirror)"
+  fi
+
+  if [[ -L "$chosen" ]]; then
+    target="$(readlink -f "$chosen" 2>/dev/null || readlink "$chosen")"
+    if [[ -f "$target" ]]; then
+      check_pass "package mirror pinned: $(basename "$target")"
+    elif [[ -d "$target" ]]; then
+      check_pass "package mirror group selected: $(basename "$target")"
+    else
+      check_warn "chosen_mirrors points to a missing target: $(readlink "$chosen")"
+    fi
+  elif [[ -d "$chosen" ]]; then
+    check_pass "package mirror group selected: $(basename "$chosen")"
+  else
+    check_warn "no package mirror pinned in $chosen (pkg auto-selects; run ./install.sh to benchmark)"
+  fi
+}
+
 check_termux_api_app() {
   if ! command -v termux-battery-status >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
     check_warn "cannot probe Termux:API app (termux-api or coreutils missing)"
@@ -643,6 +971,7 @@ run_checks() {
   check_git_host
   check_font
   check_commands
+  check_mirror
   check_zsh_plugins
   check_termux_api_app
   check_nvim_plugins
