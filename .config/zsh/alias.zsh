@@ -6,28 +6,29 @@ if (( $+commands[eza] )); then
   alias tree='eza --tree --icons'       # Tree view
 fi
 
-# Termux/Android helpers. Clipboard requires the Termux:API add-on app; the
-# open/webopen and wake helpers come from Termux itself/termux-tools.
+# Termux/Android helpers. Clipboard/notifications require the Termux:API
+# add-on app; the open/webopen and wake helpers come from Termux itself/termux-tools.
 if is_termux; then
-  if (( $+commands[termux-clipboard-set] && $+commands[termux-clipboard-get] )); then
-    # The termux-api package installs these commands, but they only work when
-    # the separate Termux:API add-on app is installed and responding. Probe
-    # once on first use so shell startup stays fast and missing-app calls fail
-    # with a clear message instead of silently doing nothing.
-    _termux_api_ready() {
-      if [[ -z "${_TERMUX_API_READY:-}" ]]; then
-        if (( $+commands[termux-battery-status] && $+commands[timeout] )) &&
-           timeout 1 termux-battery-status >/dev/null 2>&1; then
-          _TERMUX_API_READY=yes
-        else
-          _TERMUX_API_READY=no
-        fi
+  # The termux-api package installs these commands, but they only work when
+  # the separate Termux:API add-on app is installed and responding. Probe
+  # once on first use so shell startup stays fast and missing-app calls fail
+  # with a clear message instead of silently doing nothing.
+  _termux_api_ready() {
+    if [[ -z "${_TERMUX_API_READY:-}" ]]; then
+      if (( $+commands[termux-battery-status] && $+commands[timeout] )) &&
+         timeout 1 termux-battery-status >/dev/null 2>&1; then
+        _TERMUX_API_READY=yes
+      else
+        _TERMUX_API_READY=no
       fi
-      [[ "$_TERMUX_API_READY" == yes ]]
-    }
-    _termux_api_missing() {
-      print -u2 "zsh: Termux:API app is not installed or not responding; install the Termux:API add-on APK from the same source as Termux."
-    }
+    fi
+    [[ "$_TERMUX_API_READY" == yes ]]
+  }
+  _termux_api_missing() {
+    print -u2 "zsh: Termux:API app is not installed or not responding; install the Termux:API add-on APK from the same source as Termux."
+  }
+
+  if (( $+commands[termux-clipboard-set] && $+commands[termux-clipboard-get] )); then
     pbcopy() {
       if _termux_api_ready; then
         termux-clipboard-set "$@"
@@ -45,6 +46,37 @@ if is_termux; then
       fi
     }
   fi
+
+  # Run a command and notify (with vibration) when it finishes or fails.
+  notify() {
+    if (( $# == 0 )) || [[ "$1" == "-h" || "$1" == "--help" ]]; then
+      print -r -- "usage: notify <command> [args...]"
+      (( $# == 0 )) && return 2
+      return 0
+    fi
+    [[ "$1" == "--" ]] && shift
+
+    local label="$*"
+    local start=$SECONDS
+    "$@"
+    local rc=$?
+    local elapsed=$(( SECONDS - start ))
+    local result="finished"
+    (( rc == 0 )) || result="failed (exit $rc)"
+
+    if _termux_api_ready && (( $+commands[termux-notification] )); then
+      termux-notification \
+        --id "dotfiles-notify-$$" \
+        --title "Command $result" \
+        --content "$label (${elapsed}s)" >/dev/null 2>&1 || true
+      if (( $+commands[termux-vibrate] )); then
+        termux-vibrate -d 150 >/dev/null 2>&1 || true
+      fi
+    else
+      print -u2 "notify: $label $result in ${elapsed}s"
+    fi
+    return $rc
+  }
 
   if (( $+commands[termux-open] )); then
     alias open='termux-open'

@@ -11,6 +11,7 @@ tmux, git, or Neovim.
 ├── install.sh              # pick fastest mirror, install packages, deploy symlinks, clone plugins
 ├── uninstall.sh            # remove managed symlinks, optionally restore backups
 ├── update.sh               # pull, update plugins, re-run install.sh, verify
+├── backup.sh               # snapshot/restore ~/.config, ~/.termux, ~/.zshenv (optional $PREFIX backup)
 ├── .zshenv                 # sets ZDOTDIR=~/.config/zsh
 └── .config/
     ├── zsh/                # shell config (zsh)
@@ -68,9 +69,15 @@ works when `termux-change-repo` is not installed yet.
   `termux-change-repo`'s rotating mirror group).
 - `./install.sh --check` verifies the selected mirror responds and reports the
   pinned mirror.
-- If the pinned mirror later becomes unreachable, rerun `./install.sh` (or
-  `./update.sh`, which re-benchmarks) to pick a new fastest mirror, or run
-  `termux-change-repo` to switch to a mirror group with automatic failover.
+- The `mirror` helper is available in zsh on Termux:
+  `mirror status` (current mirror + latency), `mirror auto` (re-benchmark and
+  pin the fastest, same as `./install.sh --mirror-only`), and
+  `mirror group [name]` to switch to a rotating group (`all`, `asia`,
+  `chinese_mainland`, `europe`, `north_america`, `oceania`, `russia`, or
+  `south_america`).
+- If the pinned mirror later becomes unreachable, run `mirror auto` or rerun
+  `./install.sh` (or `./update.sh`, which re-benchmarks) to pick a new fastest
+  mirror, or use `mirror group` / `termux-change-repo` for automatic failover.
 
 ## Install on the tablet
 
@@ -124,22 +131,24 @@ These are the only differences from the Arch dotfiles:
 | Terminal colors       | kitty `colors.conf`                | `~/.termux/colors.properties` with Matugen base + Catppuccin-aligned ANSI hues |
 | Terminal keys/bell    | tmux/kitty settings                | `~/.termux/termux.properties` (extra keys bar, no bell, margins)                             |
 | Shell prompt identity | `user@host`                        | `termux` instead of Android UID + `localhost` (override with `TERMUX_PROMPT_NAME`)           |
-| Tablet SSH server     | not applicable                     | Termux:Boot script `~/.termux/boot/start-sshd` (port 8022)                                   |
+| Tablet SSH server     | not applicable                     | `termux-services` (runit) `sshd` service (port 8022) + Termux:Boot script to start it         |
 
 ## Connect to the tablet from Arch (SSH)
 
-`install.sh` links a Termux:Boot script to
-`~/.termux/boot/start-sshd`, which runs `termux-wake-lock` and `sshd` at device
-boot. The Termux:Boot add-on app is a manual install from the same source as
-Termux.
+`install.sh` installs `termux-services`, enables `sshd` as a runit service
+(`sv-enable sshd`), and links a Termux:Boot script to
+`~/.termux/boot/start-sshd`, which runs `termux-wake-lock` and starts the
+service at device boot. The service auto-restarts `sshd` if it dies. The
+Termux:Boot add-on app is a manual install from the same source as Termux.
 
 1. Install **Termux:Boot** on the tablet and launch it once so Android
    registers the boot receiver.
-2. Start the server immediately (or reboot the tablet to have the boot script
+2. Start the service immediately (or reboot the tablet to have the boot script
    start it):
    ```bash
-   sshd
    termux-wake-lock
+   sv-enable sshd        # enable auto-start; ./install.sh already does this
+   sv status sshd
    ```
    `sshd` listens on port `8022`. Find the tablet's IP in Android Wi-Fi
    details (or run `termux-wifi-connectioninfo` in Termux); the Termux user is
@@ -195,17 +204,40 @@ active, otherwise Android may kill `sshd` in the background. Only expose port
 4. **Keep working files in `~/projects`**, not `/sdcard`. Shared storage is
    slow and mounted noexec.
 
+## Backup and restore
+
+`backup.sh` snapshots `~/.config`, `~/.termux`, and `~/.zshenv` into
+`$XDG_STATE_HOME/termux-dotfiles/backups` (default
+`~/.local/state/termux-dotfiles/backups`), keeping the newest 5 snapshots:
+
+```bash
+./backup.sh                      # snapshot dotfiles
+./backup.sh --full               # also run termux-backup for $PREFIX
+./backup.sh --list               # show available snapshots
+./backup.sh --restore            # restore newest, saving current state first
+./backup.sh --restore FILE       # restore a specific snapshot
+```
+
+`./install.sh --backup` and `./update.sh --backup` create a snapshot before
+deploying. Restore only touches the three managed dotfiles paths and writes a
+safety snapshot of the current state first.
+
 ## Useful commands
 
 ```bash
 termux-wake-lock       # keep Termux alive during builds/downloads
 termux-wake-unlock
 tmux new -As dev       # persistent local dev session
+notify pkg upgrade     # notify (and vibrate) when a command finishes
+mirror status          # show current Termux mirror and latency
+mirror auto            # benchmark and pin the fastest mirror
+sv status sshd         # check the sshd runit service
 ```
 
 Useful helpers added when their commands exist: `pbcopy`, `pbpaste`, `open`,
-`webopen`, `awake`, `asleep`. `pbcopy`/`pbpaste` check on first use that the
-Termux:API add-on app is installed and responding.
+`webopen`, `awake`, `asleep`, `notify`, `mirror`. `pbcopy`/`pbpaste` and
+`notify` check on first use that the Termux:API add-on app is installed and
+responding; `notify` falls back to printing the result if not.
 
 ## Updating
 
@@ -219,8 +251,9 @@ cd ~/termux-dotfiles
 Neovim plugins headlessly (`nvim --headless "+Lazy! sync" +qa`), re-runs
 `install.sh` (which also re-benchmarks the package mirror), and finishes with
 `./install.sh --check`. Set `SKIP_UPGRADE=1` to skip `pkg upgrade` during the
-install step. Use `--no-pull`, `--no-mirror`, `--no-plugins`, `--no-nvim`, or
-`--no-install` to skip individual steps.
+install step. Use `--backup` to snapshot dotfiles first, or `--no-pull`,
+`--no-mirror`, `--no-plugins`, `--no-nvim`, or `--no-install` to skip
+individual steps.
 
 ## Rollback
 

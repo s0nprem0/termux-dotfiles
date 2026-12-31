@@ -16,6 +16,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run)    DRY_RUN=true ;;
     --no-pull)    DO_PULL=false ;;
+    --backup)     INSTALL_ARGS+=(--backup) ;;
     --no-mirror)  INSTALL_ARGS+=(--no-mirror) ;;
     --no-plugins) DO_PLUGINS=false ;;
     --no-nvim)    DO_NVIM=false ;;
@@ -30,6 +31,7 @@ then re-run install.sh and verify the result with install.sh --check.
 Options:
   --dry-run      Show what would be updated without changing anything
   --no-pull      Skip git pull
+  --backup       Create a dotfiles snapshot with backup.sh before reinstalling
   --no-mirror    Skip re-benchmarking the Termux package mirror
   --no-plugins   Skip updating zsh plugins
   --no-nvim      Skip Neovim (LazyVim) plugin sync

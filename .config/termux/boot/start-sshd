@@ -2,5 +2,22 @@
 # Run by the Termux:Boot add-on app at device boot.
 # Install Termux:Boot from the same source as Termux (F-Droid/GitHub) and
 # launch it once so Android registers the boot receiver.
-termux-wake-lock
-sshd
+export PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+
+command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
+
+# Prefer the runit service managed by termux-services; fall back to plain sshd.
+if command -v service-daemon >/dev/null 2>&1 &&
+   command -v sv-enable >/dev/null 2>&1 &&
+   [ -d "$PREFIX/var/service/sshd" ]; then
+  export SVDIR="$PREFIX/var/service"
+  export LOGDIR="$PREFIX/var/log"
+  daemon_pid="$PREFIX/var/run/service-daemon.pid"
+  if [ ! -r "$daemon_pid" ] ||
+     ! kill -0 "$(cat "$daemon_pid" 2>/dev/null || true)" 2>/dev/null; then
+    service-daemon start >/dev/null 2>&1 || true
+  fi
+  sv-enable sshd >/dev/null 2>&1 || true
+else
+  sshd
+fi

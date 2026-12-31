@@ -36,14 +36,18 @@ NERD_FONT_SHA256="3b8170f8f89679942c29fa144d85e7ca55eb90a15f4faad3b81d77ccd7afd5
 DRY_RUN=false
 DO_PKGS=true
 DO_MIRROR=true
+DO_BACKUP=false
 DO_PLUGINS=true
 DO_CHSH=true
 DO_FONT=true
 DO_CHECK=false
+MIRROR_ONLY=false
 
 for arg in "$@"; do
   case "$arg" in
     --dry-run)     DRY_RUN=true ;;
+    --mirror-only) MIRROR_ONLY=true ;;
+    --backup)      DO_BACKUP=true ;;
     --no-packages) DO_PKGS=false ;;
     --no-mirror)   DO_MIRROR=false ;;
     --no-plugins)  DO_PLUGINS=false ;;
@@ -56,6 +60,8 @@ Usage: ./install.sh [options]
 
 Options:
   --dry-run       Show the plan without changing anything
+  --mirror-only   Benchmark and pin the fastest Termux mirror, then exit
+  --backup        Create a dotfiles snapshot with backup.sh before deploying
   --no-packages   Skip pkg update/upgrade/install (and mirror selection)
   --no-mirror     Skip benchmarking and pinning the fastest Termux mirror
   --no-plugins    Skip cloning zsh plugins
@@ -98,8 +104,8 @@ TERMUX_PKGS=(
   zsh tmux neovim
   # shell/CLI tooling used by the ported configs
   fzf fd ripgrep bat eza zoxide atuin git-delta coreutils
-  # SSH to the Arch WSL box
-  openssh mosh
+  # SSH to the Arch WSL box; sshd runs under the termux-services (runit) daemon
+  openssh mosh termux-services
   # Neovim / LazyVim runtime needs
   nodejs npm python clang make lua-language-server
   # Android integration (also install the Termux:API app)
@@ -665,6 +671,76 @@ install_termux_ssh_boot() {
   link_termux_boot_script
 }
 
+enable_sshd_service() {
+  local svdir="$PREFIX_DIR/var/service"
+
+  if [[ ! -d "$svdir/sshd" ]]; then
+    warn "sshd runit service not found at $svdir/sshd; skipping service setup"
+    return
+  fi
+
+  if $DRY_RUN; then
+    echo "Would enable sshd via termux-services (sv-enable sshd)"
+    return
+  fi
+
+  if ! command -v sv-enable >/dev/null 2>&1; then
+    warn "termux-services not found; sshd service will start after restarting Termux"
+    return
+  fi
+
+  export SVDIR="$svdir"
+  export LOGDIR="$PREFIX_DIR/var/log"
+
+  local daemon_pid="$PREFIX_DIR/var/run/service-daemon.pid"
+  if [[ ! -r "$daemon_pid" ]] ||
+     ! kill -0 "$(cat "$daemon_pid" 2>/dev/null || true)" 2>/dev/null; then
+    if command -v service-daemon >/dev/null 2>&1; then
+      service-daemon start >/dev/null 2>&1 || true
+    fi
+  fi
+
+  local i enabled=false
+  for i in 1 2 3 4 5; do
+    if sv-enable sshd >/dev/null 2>&1; then
+      enabled=true
+      break
+    fi
+    sleep 0.2
+  done
+
+  if $enabled; then
+    ok "enabled sshd service (termux-services)"
+  else
+    rm -f "$svdir/sshd/down"
+    warn "removed $svdir/sshd/down; run 'sv-enable sshd' after restarting Termux"
+  fi
+}
+
+maybe_backup() {
+  if ! $DO_BACKUP; then
+    return
+  fi
+
+  if $DRY_RUN; then
+    echo "Would create a dotfiles backup snapshot via backup.sh"
+    return
+  fi
+
+  local script="$DOTFILES/backup.sh"
+  if [[ ! -x "$script" ]]; then
+    warn "backup.sh not found or not executable: $script"
+    return
+  fi
+
+  info "Creating pre-install backup snapshot ..."
+  if "$script"; then
+    ok "pre-install backup complete"
+  else
+    warn "backup failed; continuing without a snapshot"
+  fi
+}
+
 reload_termux_settings() {
   if $DRY_RUN; then
     echo "Would run: termux-reload-settings"
@@ -821,7 +897,7 @@ check_font() {
 CHECK_COMMANDS=(
   zsh tmux nvim fzf fd rg bat eza zoxide atuin delta
   git curl wget unzip tar gzip xz sha256sum timeout
-  ssh sshd mosh node npm python clang make lua-language-server
+  ssh sshd mosh sv sv-enable node npm python clang make lua-language-server
   termux-clipboard-set termux-clipboard-get termux-battery-status
   termux-open termux-open-url termux-wake-lock
 )
@@ -949,7 +1025,32 @@ check_sshd() {
      timeout 1 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8022' >/dev/null 2>&1; then
     check_pass "sshd is listening on port 8022"
   else
-    check_warn "sshd is not listening on port 8022 (run: sshd)"
+    check_warn "sshd is not listening on port 8022 (run: sv up sshd or sshd)"
+  fi
+}
+
+check_sshd_service() {
+  local svdir="$PREFIX_DIR/var/service"
+
+  if ! command -v sv-enable >/dev/null 2>&1 || [[ ! -d "$svdir/sshd" ]]; then
+    check_warn "termux-services sshd service not installed (run ./install.sh)"
+    return
+  fi
+
+  if [[ -e "$svdir/sshd/down" ]]; then
+    check_warn "sshd service is disabled (run: sv-enable sshd)"
+    return
+  fi
+
+  local sv_status=""
+  if command -v sv >/dev/null 2>&1; then
+    sv_status="$(sv status sshd 2>/dev/null || true)"
+  fi
+
+  if [[ "$sv_status" == run:* ]]; then
+    check_pass "sshd runit service is running"
+  else
+    check_warn "sshd service is enabled but not running (run: sv up sshd)"
   fi
 }
 
@@ -977,6 +1078,7 @@ run_checks() {
   check_nvim_plugins
   check_default_shell
   check_sshd
+  check_sshd_service
 
   echo
   printf '  %d passed, %d warning(s), %d failure(s)\n' \
@@ -992,7 +1094,14 @@ if $DO_CHECK; then
   fi
 fi
 
+if $MIRROR_ONLY; then
+  info "Selecting the fastest Termux package mirror ..."
+  configure_mirror
+  exit 0
+fi
+
 info "Deploying Termux dotfiles from $DOTFILES"
+maybe_backup
 install_packages
 
 info "Deploying config links ..."
@@ -1006,8 +1115,9 @@ deploy_git_host
 info "Deploying Termux terminal styling ..."
 install_termux_styling
 
-info "Deploying Termux SSH boot script ..."
+info "Deploying Termux SSH boot script and service ..."
 install_termux_ssh_boot
+enable_sshd_service
 
 info "Installing zsh plugins ..."
 install_zsh_plugins
@@ -1030,9 +1140,9 @@ Next steps:
      No Termux:Styling app is needed: install.sh manages the Nerd Font,
      colors, and termux.properties directly in ~/.termux.
   3. To connect to the tablet from Arch: install the Termux:Boot app
-     (same source as Termux), launch it once, then run: sshd
-     (listens on port 8022). The installed boot script starts sshd with
-     termux-wake-lock after reboot. See README for key setup.
+     (same source as Termux) and launch it once. The installed boot script
+     starts termux-services and sshd (port 8022) with termux-wake-lock after
+     reboot. Check with `sv status sshd`; see README for key setup.
   4. Run `nvim` once to bootstrap LazyVim (needs network the first time).
   5. Project files belong in ~/ (e.g. ~/projects), not /sdcard.
 EOF

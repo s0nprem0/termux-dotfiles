@@ -1,5 +1,6 @@
 # Boilerplate
 source "${ZDOTDIR}/alias.zsh" # alias
+source "${ZDOTDIR}/mirror.zsh" # Termux mirror helper
 source "${ZDOTDIR}/binding.zsh" # bindings
 source "${ZDOTDIR}/fzf.zsh" # fzf
 source "${ZDOTDIR}/options.zsh" # options
